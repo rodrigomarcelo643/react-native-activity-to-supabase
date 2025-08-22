@@ -9,10 +9,12 @@ export default function RegisterScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
   const [loading, setLoading] = useState(false);
 
   const handleRegister = async () => {
-    if (!email || !password || !confirmPassword) {
+    if (!email || !password || !confirmPassword || !firstName || !lastName) {
       Alert.alert('Error', 'Please fill in all fields');
       return;
     }
@@ -29,12 +31,30 @@ export default function RegisterScreen() {
 
     setLoading(true);
     try {
-      const { error } = await supabase.auth.signUp({
+      // Create the user in Supabase Auth
+      const { data: authData, error: authError } = await supabase.auth.signUp({
         email,
         password,
       });
       
-      if (error) throw error;
+      if (authError) throw authError;
+      
+      // If user was created successfully, add their profile to the users table
+      if (authData.user) {
+        const { error: dbError } = await supabase
+          .from('users')
+          .insert([
+            {
+              id: authData.user.id,
+              firstname: firstName,
+              lastname: lastName,
+              email: email,
+              created_at: new Date().toISOString(),
+            },
+          ]);
+          
+        if (dbError) throw dbError;
+      }
       
       Alert.alert(
         'Success', 
@@ -65,6 +85,10 @@ export default function RegisterScreen() {
         setPassword={setPassword}
         confirmPassword={confirmPassword}
         setConfirmPassword={setConfirmPassword}
+        firstName={firstName}
+        setFirstName={setFirstName}
+        lastName={lastName}
+        setLastName={setLastName}
         isLogin={false}
         loading={loading}
         onSubmit={handleRegister}

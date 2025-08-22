@@ -1,15 +1,20 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, Image, ScrollView, ActivityIndicator } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import * as FileSystem from 'expo-file-system';
+import { decode } from 'base64-arraybuffer';
 import { supabase } from './src/config/supabase';
 
 export default function App() {
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [isLogin, setIsLogin] = useState(true);
   const [user, setUser] = useState(null);
   const [profileImage, setProfileImage] = useState(null);
+  const [profileImageUrl, setProfileImageUrl] = useState(null);
   const [loading, setLoading] = useState(false);
   const [appLoading, setAppLoading] = useState(true);
 
@@ -18,12 +23,35 @@ export default function App() {
   }, []);
 
   const checkUser = async () => {
-    const { data: { user } } = await supabase.auth.getUser();
-    setUser(user);
-    setAppLoading(false);
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      setUser(user);
+      
+      if (user) {
+        // Fetch user profile data including profile image
+        const { data: profileData, error } = await supabase
+          .from('users')
+          .select('profile_image_url')
+          .eq('id', user.id)
+          .single();
+          
+        if (!error && profileData && profileData.profile_image_url) {
+          setProfileImageUrl(profileData.profile_image_url);
+        }
+      }
+    } catch (error) {
+      console.error('Error checking user:', error);
+    } finally {
+      setAppLoading(false);
+    }
   };
 
   const handleAuth = async () => {
+    if (!isLogin && (!firstName || !lastName)) {
+      Alert.alert('Error', 'Please fill in all fields');
+      return;
+    }
+
     if (!email || !password) {
       Alert.alert('Error', 'Please fill in all fields');
       return;
@@ -43,16 +71,24 @@ export default function App() {
         });
         if (error) throw error;
         Alert.alert('Success', 'Logged in successfully!');
-        // Re-check user after login
         checkUser();
       } else {
-        const { error } = await supabase.auth.signUp({
+        // Sign up with additional user metadata
+        const { data: authData, error: authError } = await supabase.auth.signUp({
           email: email.trim(),
           password,
+          options: {
+            data: {
+              firstname: firstName,
+              lastname: lastName,
+            }
+          }
         });
-        if (error) throw error;
-        Alert.alert('Success', 'Account created successfully!');
-        setIsLogin(true); // Switch to login after registration
+        
+        if (authError) throw authError;
+        
+        Alert.alert('Success', 'Account created successfully! Please check your email for verification.');
+        setIsLogin(true);
       }
     } catch (error) {
       Alert.alert('Error', error.message);
@@ -61,21 +97,26 @@ export default function App() {
   };
 
   const pickImage = async () => {
-    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (status !== 'granted') {
-      Alert.alert('Permission required', 'We need camera roll permissions to upload images');
-      return;
-    }
+    try {
+      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (status !== 'granted') {
+        Alert.alert('Permission required', 'We need camera roll permissions to upload images');
+        return;
+      }
 
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
-      allowsEditing: true,
-      aspect: [1, 1],
-      quality: 0.5,
-    });
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.5,
+      });
 
-    if (!result.canceled) {
-      setProfileImage(result.assets[0].uri);
+      if (!result.canceled) {
+        setProfileImage(result.assets[0].uri);
+      }
+    } catch (error) {
+      console.error('Error picking image:', error);
+      Alert.alert('Error', 'Failed to pick image');
     }
   };
 
@@ -87,31 +128,59 @@ export default function App() {
 
     setLoading(true);
     try {
-      const response = await fetch(profileImage);
-      const blob = await response.blob();
+      // Convert image to base64
+      const base64 = await FileSystem.readAsStringAsync(profileImage, {
+        encoding: FileSystem.EncodingType.Base64,
+      });
 
-      const fileName = `${user.id}-${Date.now()}.jpg`;
+      // Create a unique file name
+      const fileExt = profileImage.split('.').pop();
+      const fileName = `${user.id}/${Date.now()}.${fileExt}`;
+      const filePath = fileName;
 
-      const { error } = await supabase.storage
+      // Upload image to Supabase storage
+      const { data, error: uploadError } = await supabase.storage
         .from('profile-images')
-        .upload(fileName, blob, {
-          contentType: 'image/jpeg',
+        .upload(filePath, decode(base64), {
+          contentType: `image/${fileExt}`,
+          upsert: true
         });
 
-      if (error) throw error;
+      if (uploadError) throw uploadError;
 
-      Alert.alert('Success', 'Image uploaded successfully!');
+      // Get public URL
+      const { data: { publicUrl } } = supabase.storage
+        .from('profile-images')
+        .getPublicUrl(filePath);
+
+      // Update user profile with image URL
+      const { error: updateError } = await supabase
+        .from('users')
+        .update({ profile_image_url: publicUrl })
+        .eq('id', user.id);
+
+      if (updateError) throw updateError;
+
+      setProfileImageUrl(publicUrl);
+      Alert.alert('Success', 'Profile image updated successfully!');
       
     } catch (error) {
-      Alert.alert('Error', error.message);
+      console.error('Upload error:', error);
+      Alert.alert('Error', error.message || 'Failed to upload image');
     }
     setLoading(false);
   };
 
   const signOut = async () => {
-    await supabase.auth.signOut();
-    setUser(null);
-    setProfileImage(null);
+    try {
+      await supabase.auth.signOut();
+      setUser(null);
+      setProfileImage(null);
+      setProfileImageUrl(null);
+    } catch (error) {
+      console.error('Sign out error:', error);
+      Alert.alert('Error', 'Failed to sign out');
+    }
   };
 
   if (appLoading) {
@@ -131,12 +200,16 @@ export default function App() {
         <TouchableOpacity style={styles.imagePicker} onPress={pickImage}>
           {profileImage ? (
             <Image source={{ uri: profileImage }} style={styles.image} />
+          ) : profileImageUrl ? (
+            <Image source={{ uri: profileImageUrl }} style={styles.image} />
           ) : (
-            <Text style={styles.imagePickerText}>Pick Profile Image</Text>
+            <View style={styles.imagePlaceholder}>
+              <Text style={styles.imagePickerText}>Pick Profile Image</Text>
+            </View>
           )}
         </TouchableOpacity>
 
-        {profileImage && (
+        {(profileImage || profileImageUrl) && (
           <TouchableOpacity 
             style={[styles.button, loading && styles.buttonDisabled]} 
             onPress={uploadImage}
@@ -158,6 +231,28 @@ export default function App() {
   return (
     <ScrollView contentContainerStyle={styles.container}>
       <Text style={styles.title}>{isLogin ? 'Login' : 'Register'}</Text>
+      
+      {!isLogin && (
+        <>
+          <TextInput
+            style={styles.input}
+            placeholder="First Name"
+            value={firstName}
+            onChangeText={setFirstName}
+            autoCapitalize="words"
+            placeholderTextColor="#999"
+          />
+          
+          <TextInput
+            style={styles.input}
+            placeholder="Last Name"
+            value={lastName}
+            onChangeText={setLastName}
+            autoCapitalize="words"
+            placeholderTextColor="#999"
+          />
+        </>
+      )}
       
       <TextInput
         style={styles.input}
@@ -267,6 +362,12 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     marginBottom: 20,
     overflow: 'hidden',
+  },
+  imagePlaceholder: {
+    width: '100%',
+    height: '100%',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   imagePickerText: {
     color: '#666',

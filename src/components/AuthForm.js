@@ -8,6 +8,10 @@ export default function AuthForm({
   setPassword,
   confirmPassword,
   setConfirmPassword,
+  firstName,
+  setFirstName,
+  lastName,
+  setLastName,
   isLogin,
   loading,
   onSubmit,
@@ -19,6 +23,28 @@ export default function AuthForm({
       <Text style={styles.subtitle}>
         {isLogin ? 'Sign in to continue' : 'Join us to get started'}
       </Text>
+
+      {!isLogin && (
+        <>
+          <TextInput
+            style={styles.input}
+            placeholder="First Name"
+            value={firstName}
+            onChangeText={setFirstName}
+            autoCapitalize="words"
+            placeholderTextColor="#999"
+          />
+          
+          <TextInput
+            style={styles.input}
+            placeholder="Last Name"
+            value={lastName}
+            onChangeText={setLastName}
+            autoCapitalize="words"
+            placeholderTextColor="#999"
+          />
+        </>
+      )}
 
       <TextInput
         style={styles.input}

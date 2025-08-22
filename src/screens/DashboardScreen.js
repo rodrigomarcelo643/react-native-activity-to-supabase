@@ -72,7 +72,7 @@ export default function DashboardScreen({ navigation }) {
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
-      <Text style={styles.welcome}>Welcome!</Text>
+      <Text style={styles.welcome}>Welcome!dsds</Text>
       <Text style={styles.email}>{user?.email}</Text>
 
       <View style={styles.profileSection}>
